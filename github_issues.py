@@ -18,7 +18,8 @@ class GitHubIssueClient:
         self._gh = Github(token)
         self._repo = self._gh.get_repo(repo_full_name)
 
-    def open_anomaly_object_ids(self) -> set[str]:
+    def reported_object_ids(self) -> set[str]:
+        """Objects with an anomaly issue, open or closed."""
         try:
             label = self._repo.get_label(ANOMALY_LABEL)
         except GithubException as e:
@@ -27,7 +28,7 @@ class GitHubIssueClient:
             raise
 
         ids: set[str] = set()
-        for issue in self._repo.get_issues(state="open", labels=[label]):
+        for issue in self._repo.get_issues(state="all", labels=[label]):
             parts = issue.title.split()
             if len(parts) >= 2 and parts[0] == _TITLE_PREFIX:
                 ids.add(parts[1])

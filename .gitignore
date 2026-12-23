@@ -9,6 +9,7 @@ venv/
 
 anomalies.csv
 dry_run_measurements.csv
+dust_maps/
 
 .DS_Store
 .idea/

@@ -24,7 +24,7 @@ from fink_client.consumer import AlertConsumer
 
 import anomaly_log
 from fink_connection import build_config, is_sn_ia
-from galactic_extinction import ExtinctionLookupError, r_band_extinction
+from galactic_extinction import ensure_dust_maps, r_band_extinction
 from github_issues import GitHubIssueClient
 from light_curve import extract_peak_for_anomaly
 from physics_engine import compute_anomaly
@@ -65,6 +65,7 @@ def _keep_best_measurement(measured: dict, object_id: str, new: tuple) -> None:
 
 def main(dry_run: bool = False) -> int:
     config = build_config()
+    ensure_dust_maps()
     topics = os.getenv("FINK_TOPICS", "fink_sn_candidates_ztf").split(",")
     survey = os.getenv("FINK_SURVEY", "ztf")
 
@@ -73,8 +74,7 @@ def main(dry_run: bool = False) -> int:
     if dry_run:
         print("[DRY-RUN] No GitHub issues will be opened. Measurements are still saved for the dashboard.", file=sys.stderr)
         seen_object_ids = set()
-        # Polling commits offsets, so use a separate group to leave the live
-        # run's alerts unread, and rewind so that dry runs are repeatable.
+        # Consumers in one group split the alerts, so stay out of the live group.
         config["group.id"] += "_dryrun"
     else:
         gh_token = os.getenv("GITHUB_TOKEN")
@@ -87,9 +87,9 @@ def main(dry_run: bool = False) -> int:
             )
             return 1
         client = GitHubIssueClient(gh_token, gh_repo)
-        seen_object_ids = client.open_anomaly_object_ids()
+        seen_object_ids = client.reported_object_ids()
         print(
-            f"Loaded {len(seen_object_ids)} existing open anomaly issues for dedup.",
+            f"Loaded {len(seen_object_ids)} existing anomaly issues for dedup.",
             file=sys.stderr,
         )
 
@@ -97,7 +97,9 @@ def main(dry_run: bool = False) -> int:
         topics,
         config,
         survey=survey,
-        on_assign=_rewind_to_beginning if dry_run else None,
+        # Re-read every alert the broker still has, so that a run that failed
+        # partway is made up for by the next one.
+        on_assign=_rewind_to_beginning,
     )
     print(f"Subscribed to topics: {topics} (survey={survey})", file=sys.stderr)
 
@@ -106,7 +108,6 @@ def main(dry_run: bool = False) -> int:
         "ia_after_filter": 0,
         "past_peak": 0,
         "host_resolved": 0,
-        "dust_lookup_failed": 0,
         "anomalies_flagged": 0,
     }
     measured: dict[str, tuple] = {}  # objectId -> (alert, result, peak)
@@ -148,13 +149,7 @@ def main(dry_run: bool = False) -> int:
             stats["host_resolved"] += 1
 
             candidate = alert["candidate"]
-            try:
-                extinction_mag = r_band_extinction(candidate["ra"], candidate["dec"])
-            except ExtinctionLookupError as e:
-                print(f"Skip {alert['objectId']}: {e}", file=sys.stderr)
-                stats["dust_lookup_failed"] += 1
-                continue
-
+            extinction_mag = r_band_extinction(candidate["ra"], candidate["dec"])
             result = compute_anomaly(peak.peak_magpsf, z_host, extinction_mag)
             object_id = alert["objectId"]
             _keep_best_measurement(measured, object_id, (alert, result, peak))
@@ -203,7 +198,6 @@ def main(dry_run: bool = False) -> int:
         f"after Ia filter:   {stats['ia_after_filter']}\n"
         f"past peak:         {stats['past_peak']}\n"
         f"host resolved:     {stats['host_resolved']}\n"
-        f"dust lookup fails: {stats['dust_lookup_failed']}\n"
         f"SNe measured:      {len(measured)}\n"
         f"anomalies flagged: {stats['anomalies_flagged']}",
         file=sys.stderr,

@@ -10,6 +10,11 @@ from physics_engine import compute_anomaly
 from tests.fixtures.sample_alerts import ALERT_HOST_PAST_PEAK
 
 
+@pytest.fixture(autouse=True)
+def no_map_download(monkeypatch):
+    monkeypatch.setattr(nightly_runner, "ensure_dust_maps", lambda: None)
+
+
 class FakeConsumer:
     created: list["FakeConsumer"] = []
 
@@ -34,7 +39,7 @@ class FakeIssueClient:
     def __init__(self, token, repo):
         pass
 
-    def open_anomaly_object_ids(self):
+    def reported_object_ids(self):
         return set()
 
 
@@ -57,7 +62,7 @@ def test_dry_run_does_not_share_live_consumer_group(monkeypatch, tmp_path, dry_r
 
     consumer = FakeConsumer.created[0]
     assert consumer.group_id == group
-    assert (consumer.on_assign is not None) == dry_run
+    assert consumer.on_assign is nightly_runner._rewind_to_beginning
     assert consumer.closed
 
 
