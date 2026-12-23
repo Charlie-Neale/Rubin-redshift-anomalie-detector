@@ -1,7 +1,9 @@
 """Append rows to local CSVs.
 
 anomalies.csv records flagged anomalies from live runs. measurements.csv records
-every supernova measured in any run, flagged or not; the dashboard reads it.
+every supernova measured in live runs, flagged or not, and is committed by the
+nightly GitHub Actions job. Dry runs write the same rows to a separate, gitignored
+file so they never conflict with it. The dashboard reads both.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from physics_engine import AnomalyResult
 
 LOG_PATH = Path("anomalies.csv")
 MEASUREMENTS_PATH = Path("measurements.csv")
+DRY_RUN_MEASUREMENTS_PATH = Path("dry_run_measurements.csv")
 COLUMNS = [
     "run_timestamp_utc",
     "objectId",

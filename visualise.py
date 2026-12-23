@@ -11,7 +11,11 @@ from pathlib import Path
 import pandas as pd
 import plotly.graph_objects as go
 
-from anomaly_log import MEASUREMENT_COLUMNS, MEASUREMENTS_PATH
+from anomaly_log import (
+    DRY_RUN_MEASUREMENTS_PATH,
+    MEASUREMENT_COLUMNS,
+    MEASUREMENTS_PATH,
+)
 
 _NUMERIC_COLUMNS = [
     "ra", "dec", "peak_jd", "peak_magpsf", "fid",
@@ -35,6 +39,18 @@ def load_measurements(path: Path = MEASUREMENTS_PATH) -> pd.DataFrame:
             df["run_timestamp_utc"], errors="coerce", utc=True
         )
     return df
+
+
+def load_all_measurements() -> pd.DataFrame:
+    """Live and dry-run measurements together."""
+    frames = [
+        df
+        for df in map(load_measurements, (MEASUREMENTS_PATH, DRY_RUN_MEASUREMENTS_PATH))
+        if not df.empty
+    ]
+    if not frames:
+        return pd.DataFrame(columns=MEASUREMENT_COLUMNS)
+    return pd.concat(frames, ignore_index=True)
 
 
 def latest_per_object(df: pd.DataFrame) -> pd.DataFrame:

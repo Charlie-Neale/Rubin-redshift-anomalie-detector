@@ -1,10 +1,10 @@
-fink-client
-astropy
-scipy  # required by astropy.cosmology.z_at_value, not installed by astropy itself
-pandas
-streamlit
-plotly
-PyGithub
-python-dotenv
-requests
-pytest
+fink-client==12.3.0
+astropy==8.0.3
+scipy==1.18.1  # required by astropy.cosmology.z_at_value, not installed by astropy itself
+pandas==3.1.2
+streamlit==1.69.0
+plotly==7.2.0
+PyGithub==2.11.0
+python-dotenv==1.2.4
+requests==2.34.2
+pytest==9.2.0

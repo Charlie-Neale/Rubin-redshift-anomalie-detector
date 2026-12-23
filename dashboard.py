@@ -3,7 +3,8 @@
 Run with:
     .venv/bin/streamlit run dashboard.py
 
-Reads measurements.csv, which every run (dry or live) appends to. Toggle
+Reads measurements.csv (nightly live runs; git pull to update) and
+dry_run_measurements.csv (local dry runs). Toggle
 **Anomalies only** to hide supernovae that weren't flagged, or **Use demo data**
 to inspect the layout with a synthetic dataset.
 """
@@ -12,13 +13,12 @@ from __future__ import annotations
 
 import streamlit as st
 
-from anomaly_log import MEASUREMENTS_PATH
 from visualise import (
     build_3d_scatter,
     filter_measurements,
     generate_demo_data,
     latest_per_object,
-    load_measurements,
+    load_all_measurements,
 )
 
 ALL_RUNS = "All runs"
@@ -34,12 +34,12 @@ st.caption(
 with st.sidebar:
     st.header("Source")
     demo = st.toggle("Use demo data", help="Synthetic supernovae, not real measurements.")
-    df = generate_demo_data() if demo else load_measurements()
+    df = generate_demo_data() if demo else load_all_measurements()
 
 if df.empty:
     st.warning(
-        f"`{MEASUREMENTS_PATH}` is empty or missing. Run `nightly_runner.py --dry-run` "
-        "to populate it, or toggle **Use demo data** in the sidebar."
+        "No measurements yet. Run `git pull` for nightly results or "
+        "`nightly_runner.py --dry-run` for your own, or toggle **Use demo data** in the sidebar."
     )
     st.stop()
 

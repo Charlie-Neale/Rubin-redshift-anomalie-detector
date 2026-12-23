@@ -8,17 +8,7 @@ anomalous object.
 Usage:
     .venv/bin/python nightly_runner.py [--dry-run]
 
-Scheduling (examples, not auto-configured):
-
-  macOS launchd — ~/Library/LaunchAgents/com.charlieneale.fink-runner.plist:
-      ProgramArguments: /full/path/.venv/bin/python /full/path/nightly_runner.py
-      StartCalendarInterval: hour 14 (10:00 ET — after ZTF night ends)
-      StandardOutPath / StandardErrorPath: /tmp/fink-runner.log
-
-  GitHub Actions — .github/workflows/nightly.yml:
-      on: { schedule: [{ cron: '0 14 * * *' }] }
-      run: .venv/bin/python nightly_runner.py
-      env: { GITHUB_TOKEN: ${{ secrets.RUBIN_REDSHIFT_TOKEN }}, GITHUB_REPO: ... }
+Scheduled nightly by .github/workflows/nightly.yml.
 """
 
 from __future__ import annotations
@@ -45,12 +35,22 @@ load_dotenv()
 MAX_RUNTIME_SECONDS = 30 * 60
 CONSECUTIVE_EMPTY_POLLS_BEFORE_EXIT = 6
 POLL_TIMEOUT_SECONDS = 10
+BROKER_CONNECT_TIMEOUT_SECONDS = 30
 
 
 def _rewind_to_beginning(consumer, partitions) -> None:
     for partition in partitions:
         partition.offset = OFFSET_BEGINNING
     consumer.assign(partitions)
+
+
+def _require_broker(consumer) -> None:
+    """Raise KafkaException if the broker is unreachable.
+
+    Polling an unreachable broker just returns no alerts, which would otherwise
+    look like a quiet night.
+    """
+    consumer._consumer.list_topics(timeout=BROKER_CONNECT_TIMEOUT_SECONDS)
 
 
 def _keep_best_measurement(measured: dict, object_id: str, new: tuple) -> None:
@@ -114,6 +114,7 @@ def main(dry_run: bool = False) -> int:
     empty_polls = 0
 
     try:
+        _require_broker(consumer)
         while True:
             if time.time() - start > MAX_RUNTIME_SECONDS:
                 print("Wall-clock cap reached, exiting.", file=sys.stderr)
@@ -186,7 +187,12 @@ def main(dry_run: bool = False) -> int:
         print("Interrupted by user.", file=sys.stderr)
     finally:
         consumer.close()
-        anomaly_log.append_measurements(list(measured.values()))
+        anomaly_log.append_measurements(
+            list(measured.values()),
+            path=anomaly_log.DRY_RUN_MEASUREMENTS_PATH
+            if dry_run
+            else anomaly_log.MEASUREMENTS_PATH,
+        )
 
     runtime = time.time() - start
     mode = "DRY-RUN" if dry_run else "LIVE"
