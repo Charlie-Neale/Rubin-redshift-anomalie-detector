@@ -48,6 +48,11 @@ jobs:
       - name: Run tests
         run: python -m pytest -q
 
+      - uses: actions/cache@v6
+        with:
+          path: dust_maps
+          key: dust-maps-sfd-7a5fe7f
+
       - name: Dry run
         if: env.DRY_RUN == 'true'
         run: python nightly_runner.py --dry-run

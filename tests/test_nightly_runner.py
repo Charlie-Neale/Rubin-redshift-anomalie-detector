@@ -10,6 +10,11 @@ from physics_engine import compute_anomaly
 from tests.fixtures.sample_alerts import ALERT_HOST_PAST_PEAK
 
 
+@pytest.fixture(autouse=True)
+def no_map_download(monkeypatch):
+    monkeypatch.setattr(nightly_runner, "ensure_dust_maps", lambda: None)
+
+
 class FakeConsumer:
     created: list["FakeConsumer"] = []
 
@@ -100,21 +105,3 @@ def test_unreachable_broker_fails_instead_of_looking_quiet(monkeypatch, tmp_path
     with pytest.raises(KafkaException):
         nightly_runner.main(dry_run=True)
     assert FakeConsumer.created[0].closed
-
-
-def test_failed_dust_lookup_fails_the_run(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for name in ("FINK_USERNAME", "FINK_SERVERS", "FINK_GROUP_ID"):
-        monkeypatch.setenv(name, "x")
-    alerts = [ALERT_HOST_PAST_PEAK]
-
-    class OneAlertConsumer(FakeConsumer):
-        def poll(self, timeout):
-            return ("topic", alerts.pop(), "") if alerts else (None, None, None)
-
-    def fail(ra, dec):
-        raise nightly_runner.ExtinctionLookupError("down")
-
-    monkeypatch.setattr(nightly_runner, "AlertConsumer", OneAlertConsumer)
-    monkeypatch.setattr(nightly_runner, "r_band_extinction", fail)
-    assert nightly_runner.main(dry_run=True) == 1

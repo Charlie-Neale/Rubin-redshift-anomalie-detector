@@ -2,44 +2,59 @@
 
 from __future__ import annotations
 
+import hashlib
+
+import numpy as np
 import pytest
 import requests
+from astropy.wcs import WCS
 
 import galactic_extinction as ge
 
-RESPONSE = b"""<?xml version="1.0"?><results status="ok"><result><statistics>
-<meanValueSFD>
-     0.1000 (mag)
-</meanValueSFD></statistics></result></results>"""
+
+def _uniform_map(reddening):
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["GLON-ZEA", "GLAT-ZEA"]
+    wcs.wcs.crval = [0, 90]
+    wcs.wcs.crpix = [50.5, 50.5]
+    wcs.wcs.cdelt = [-2, 2]
+    return wcs, np.full((100, 100), reddening)
 
 
-@pytest.fixture(autouse=True)
-def clear_cache():
-    ge.r_band_extinction.cache_clear()
+def _serve(monkeypatch, tmp_path, content):
+    calls = []
+
+    def get(url, timeout):
+        calls.append(url)
+        response = requests.Response()
+        response.status_code = 200
+        response._content = content
+        return response
+
+    monkeypatch.setattr(ge, "MAP_DIRECTORY", tmp_path / "maps")
+    monkeypatch.setattr(ge.requests, "get", get)
+    return calls
 
 
-def test_extinction_from_response(monkeypatch):
-    response = requests.Response()
-    response.status_code = 200
-    response._content = RESPONSE
-    monkeypatch.setattr(ge._session, "get", lambda url, params, timeout: response)
-    assert ge.r_band_extinction(185.8, -4.9) == pytest.approx(0.2285)
+def test_extinction_uses_map_for_the_right_hemisphere(monkeypatch):
+    maps = {ge.NORTH_MAP: _uniform_map(0.1), ge.SOUTH_MAP: _uniform_map(0.2)}
+    monkeypatch.setattr(ge, "_load_map", maps.__getitem__)
+    assert ge.r_band_extinction(192.86, 27.13) == pytest.approx(0.2285)  # b = +90
+    assert ge.r_band_extinction(20.36, -27.46) == pytest.approx(0.4570)  # b = -83
 
 
-def test_network_failure_raises(monkeypatch):
-    def fail(url, params, timeout):
-        raise requests.ConnectionError("down")
-
-    monkeypatch.setattr(ge._session, "get", fail)
-    with pytest.raises(ge.ExtinctionLookupError):
-        ge.r_band_extinction(185.8, 4.9)
-
-
-@pytest.mark.parametrize("body", ["not xml", "<results/>", "<r><meanValueSFD>nan</meanValueSFD></r>"])
-def test_bad_response_raises(body):
-    with pytest.raises(ge.ExtinctionLookupError):
-        ge.parse_reddening(body)
+def test_maps_are_downloaded_once(monkeypatch, tmp_path):
+    calls = _serve(monkeypatch, tmp_path, b"map")
+    digest = hashlib.sha256(b"map").hexdigest()
+    monkeypatch.setattr(ge, "MAP_SHA256", {ge.NORTH_MAP: digest, ge.SOUTH_MAP: digest})
+    ge.ensure_dust_maps()
+    ge.ensure_dust_maps()
+    assert len(calls) == 2
+    assert (tmp_path / "maps" / ge.NORTH_MAP).read_bytes() == b"map"
 
 
-def test_connection_failures_are_retried():
-    assert ge._session.get_adapter(ge.IRSA_DUST_URL).max_retries.total == 3
+def test_corrupt_download_is_rejected(monkeypatch, tmp_path):
+    _serve(monkeypatch, tmp_path, b"not the map")
+    with pytest.raises(RuntimeError):
+        ge.ensure_dust_maps()
+    assert not list((tmp_path / "maps").iterdir())

@@ -24,7 +24,7 @@ from fink_client.consumer import AlertConsumer
 
 import anomaly_log
 from fink_connection import build_config, is_sn_ia
-from galactic_extinction import ExtinctionLookupError, r_band_extinction
+from galactic_extinction import ensure_dust_maps, r_band_extinction
 from github_issues import GitHubIssueClient
 from light_curve import extract_peak_for_anomaly
 from physics_engine import compute_anomaly
@@ -65,6 +65,7 @@ def _keep_best_measurement(measured: dict, object_id: str, new: tuple) -> None:
 
 def main(dry_run: bool = False) -> int:
     config = build_config()
+    ensure_dust_maps()
     topics = os.getenv("FINK_TOPICS", "fink_sn_candidates_ztf").split(",")
     survey = os.getenv("FINK_SURVEY", "ztf")
 
@@ -107,7 +108,6 @@ def main(dry_run: bool = False) -> int:
         "ia_after_filter": 0,
         "past_peak": 0,
         "host_resolved": 0,
-        "dust_lookup_failed": 0,
         "anomalies_flagged": 0,
     }
     measured: dict[str, tuple] = {}  # objectId -> (alert, result, peak)
@@ -149,13 +149,7 @@ def main(dry_run: bool = False) -> int:
             stats["host_resolved"] += 1
 
             candidate = alert["candidate"]
-            try:
-                extinction_mag = r_band_extinction(candidate["ra"], candidate["dec"])
-            except ExtinctionLookupError as e:
-                print(f"Skip {alert['objectId']}: {e}", file=sys.stderr)
-                stats["dust_lookup_failed"] += 1
-                continue
-
+            extinction_mag = r_band_extinction(candidate["ra"], candidate["dec"])
             result = compute_anomaly(peak.peak_magpsf, z_host, extinction_mag)
             object_id = alert["objectId"]
             _keep_best_measurement(measured, object_id, (alert, result, peak))
@@ -204,14 +198,10 @@ def main(dry_run: bool = False) -> int:
         f"after Ia filter:   {stats['ia_after_filter']}\n"
         f"past peak:         {stats['past_peak']}\n"
         f"host resolved:     {stats['host_resolved']}\n"
-        f"dust lookup fails: {stats['dust_lookup_failed']}\n"
         f"SNe measured:      {len(measured)}\n"
         f"anomalies flagged: {stats['anomalies_flagged']}",
         file=sys.stderr,
     )
-    if stats["dust_lookup_failed"]:
-        print("Some supernovae were skipped because dust lookups failed.", file=sys.stderr)
-        return 1
     return 0
 
 

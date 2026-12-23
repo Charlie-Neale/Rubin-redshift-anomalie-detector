@@ -70,7 +70,7 @@ v_peculiar   = c * (z_standard_candle - z_host)        # km/s, reported only
 
 ### Caveats
 - Peak magnitude is the brightest r-band detection in the alert history, and needs r-band detections within 7 days on both sides.
-- Milky Way extinction is corrected using the IRSA dust service (`galactic_extinction.py`). Host-galaxy dust is not.
+- Milky Way extinction is corrected using the SFD dust map (`galactic_extinction.py`), downloaded once into `dust_maps/`. Host-galaxy dust is not.
 - A flagged mismatch may be a wrong host match rather than real motion.
 - `mangrove.ang_dist` appears to be the angular diameter distance in Mpc, not the SN-host separation.
 
@@ -139,7 +139,7 @@ Exits when the topic drains (≥6 consecutive empty polls = ~60s idle) or after 
 
 ### Nightly automation
 
-`.github/workflows/nightly.yml` runs the live pipeline on GitHub Actions at 14:00 UTC and pushes new rows in `measurements.csv` to `main`. It uses the job's built-in token, so no secrets are needed. Pull requests that touch the code get a dry run instead. Every run re-reads all alerts the broker still has, so each run in `measurements.csv` is a snapshot of recent supernovae and a failed night is made up for by the next run. A run fails if any dust lookup fails after retries. Avoid live runs locally: they edit the tracked CSV, and one overlapping the nightly job would split its alerts.
+`.github/workflows/nightly.yml` runs the live pipeline on GitHub Actions at 14:00 UTC and pushes new rows in `measurements.csv` to `main`. It uses the job's built-in token, so no secrets are needed. Pull requests that touch the code get a dry run instead. Every run re-reads all alerts the broker still has, so each run in `measurements.csv` is a snapshot of recent supernovae and a failed night is made up for by the next run. Avoid live runs locally: they edit the tracked CSV, and one overlapping the nightly job would split its alerts.
 
 ### Running the dashboard
 
