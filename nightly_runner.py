@@ -28,11 +28,13 @@ import os
 import sys
 import time
 
+from confluent_kafka import OFFSET_BEGINNING
 from dotenv import load_dotenv
 from fink_client.consumer import AlertConsumer
 
 import anomaly_log
 from fink_connection import build_config, is_sn_ia
+from galactic_extinction import ExtinctionLookupError, r_band_extinction
 from github_issues import GitHubIssueClient
 from light_curve import extract_peak_for_anomaly
 from physics_engine import compute_anomaly
@@ -45,16 +47,35 @@ CONSECUTIVE_EMPTY_POLLS_BEFORE_EXIT = 6
 POLL_TIMEOUT_SECONDS = 10
 
 
+def _rewind_to_beginning(consumer, partitions) -> None:
+    for partition in partitions:
+        partition.offset = OFFSET_BEGINNING
+    consumer.assign(partitions)
+
+
+def _keep_best_measurement(measured: dict, object_id: str, new: tuple) -> None:
+    """Keep one measurement per object: a flagged one if any, else the newest."""
+    def rank(measurement):
+        alert, result, _ = measurement
+        return result.is_anomaly, alert["candidate"]["jd"]
+
+    if object_id not in measured or rank(new) > rank(measured[object_id]):
+        measured[object_id] = new
+
+
 def main(dry_run: bool = False) -> int:
     config = build_config()
-    topics = os.getenv("FINK_TOPICS", "fink_early_sn_candidates_ztf").split(",")
+    topics = os.getenv("FINK_TOPICS", "fink_sn_candidates_ztf").split(",")
     survey = os.getenv("FINK_SURVEY", "ztf")
 
     client: GitHubIssueClient | None = None
     seen_object_ids: set[str]
     if dry_run:
-        print("[DRY-RUN] No GitHub issues will be opened; no CSV rows will be written.", file=sys.stderr)
+        print("[DRY-RUN] No GitHub issues will be opened. Measurements are still saved for the dashboard.", file=sys.stderr)
         seen_object_ids = set()
+        # Polling commits offsets, so use a separate group to leave the live
+        # run's alerts unread, and rewind so that dry runs are repeatable.
+        config["group.id"] += "_dryrun"
     else:
         gh_token = os.getenv("GITHUB_TOKEN")
         gh_repo = os.getenv("GITHUB_REPO")
@@ -72,7 +93,12 @@ def main(dry_run: bool = False) -> int:
             file=sys.stderr,
         )
 
-    consumer = AlertConsumer(topics, config, survey=survey)
+    consumer = AlertConsumer(
+        topics,
+        config,
+        survey=survey,
+        on_assign=_rewind_to_beginning if dry_run else None,
+    )
     print(f"Subscribed to topics: {topics} (survey={survey})", file=sys.stderr)
 
     stats = {
@@ -80,8 +106,10 @@ def main(dry_run: bool = False) -> int:
         "ia_after_filter": 0,
         "past_peak": 0,
         "host_resolved": 0,
+        "dust_lookup_failed": 0,
         "anomalies_flagged": 0,
     }
+    measured: dict[str, tuple] = {}  # objectId -> (alert, result, peak)
     start = time.time()
     empty_polls = 0
 
@@ -118,11 +146,20 @@ def main(dry_run: bool = False) -> int:
                 continue
             stats["host_resolved"] += 1
 
-            result = compute_anomaly(peak.peak_magpsf, z_host)
+            candidate = alert["candidate"]
+            try:
+                extinction_mag = r_band_extinction(candidate["ra"], candidate["dec"])
+            except ExtinctionLookupError as e:
+                print(f"Skip {alert['objectId']}: {e}", file=sys.stderr)
+                stats["dust_lookup_failed"] += 1
+                continue
+
+            result = compute_anomaly(peak.peak_magpsf, z_host, extinction_mag)
+            object_id = alert["objectId"]
+            _keep_best_measurement(measured, object_id, (alert, result, peak))
             if not result.is_anomaly:
                 continue
 
-            object_id = alert["objectId"]
             if object_id in seen_object_ids:
                 print(f"Skip duplicate: {object_id}", file=sys.stderr)
                 continue
@@ -131,7 +168,7 @@ def main(dry_run: bool = False) -> int:
                 print(
                     f"[DRY-RUN] Would flag {object_id} "
                     f"v_pec={result.peculiar_velocity_kms:+.0f} km/s "
-                    f"score={result.anomaly_score:.2f}",
+                    f"significance={result.significance_sigma:+.1f} sigma",
                     file=sys.stderr,
                 )
             else:
@@ -149,6 +186,7 @@ def main(dry_run: bool = False) -> int:
         print("Interrupted by user.", file=sys.stderr)
     finally:
         consumer.close()
+        anomaly_log.append_measurements(list(measured.values()))
 
     runtime = time.time() - start
     mode = "DRY-RUN" if dry_run else "LIVE"
@@ -159,6 +197,8 @@ def main(dry_run: bool = False) -> int:
         f"after Ia filter:   {stats['ia_after_filter']}\n"
         f"past peak:         {stats['past_peak']}\n"
         f"host resolved:     {stats['host_resolved']}\n"
+        f"dust lookup fails: {stats['dust_lookup_failed']}\n"
+        f"SNe measured:      {len(measured)}\n"
         f"anomalies flagged: {stats['anomalies_flagged']}",
         file=sys.stderr,
     )
@@ -170,7 +210,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Run end-to-end without opening GitHub issues or writing CSV.",
+        help="Run end-to-end without opening GitHub issues or writing anomalies.csv.",
     )
     args = parser.parse_args()
     sys.exit(main(dry_run=args.dry_run))

@@ -8,6 +8,7 @@ venv/
 .pytest_cache/
 
 anomalies.csv
+measurements.csv
 
 .DS_Store
 .idea/

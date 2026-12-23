@@ -8,6 +8,7 @@ peculiar velocity.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import astropy.constants as const
@@ -15,7 +16,12 @@ import astropy.units as u
 from astropy.cosmology import Planck18, z_at_value
 
 ABSOLUTE_MAG_IA = -19.3
-PECULIAR_VELOCITY_THRESHOLD_KMS = 1000.0
+SIGNIFICANCE_THRESHOLD_SIGMA = 3.0
+# Peak-magnitude scatter of normal Ia without light-curve shape/colour
+# standardisation (standardised samples reach ~0.15 mag; we don't standardise).
+INTRINSIC_SCATTER_MAG = 0.4
+# Ordinary galaxy motions, which perturb the host redshift.
+HOST_VELOCITY_DISPERSION_KMS = 300.0
 SPEED_OF_LIGHT_KMS = const.c.to("km/s").value
 COSMOLOGY = Planck18
 
@@ -31,6 +37,9 @@ class AnomalyResult:
     anomaly_score: float | None
     peculiar_velocity_kms: float | None
     is_anomaly: bool
+    galactic_extinction_mag: float = 0.0
+    distance_modulus_residual_mag: float | None = None
+    significance_sigma: float | None = None
 
 
 def distance_modulus(apparent_mag: float, absolute_mag: float = ABSOLUTE_MAG_IA) -> float:
@@ -56,12 +65,21 @@ def luminosity_distance_from_redshift(z: float) -> float:
     return float(COSMOLOGY.luminosity_distance(z).to("Mpc").value)
 
 
+def distance_modulus_uncertainty(z_host: float) -> float:
+    """1-sigma scatter (mag) expected between candle and host distances."""
+    host_scatter_mag = (5 / math.log(10)) * HOST_VELOCITY_DISPERSION_KMS / (
+        SPEED_OF_LIGHT_KMS * z_host
+    )
+    return math.hypot(INTRINSIC_SCATTER_MAG, host_scatter_mag)
+
+
 def compute_anomaly(
     apparent_mag: float,
     z_host: float | None,
-    pec_velocity_threshold_kms: float = PECULIAR_VELOCITY_THRESHOLD_KMS,
+    galactic_extinction_mag: float = 0.0,
+    significance_threshold_sigma: float = SIGNIFICANCE_THRESHOLD_SIGMA,
 ) -> AnomalyResult:
-    modulus = distance_modulus(apparent_mag)
+    modulus = distance_modulus(apparent_mag - galactic_extinction_mag)
     d_l_sc = luminosity_distance_from_modulus(modulus)
     z_sc = redshift_from_luminosity_distance(d_l_sc)
 
@@ -74,11 +92,14 @@ def compute_anomaly(
             anomaly_score=None,
             peculiar_velocity_kms=None,
             is_anomaly=False,
+            galactic_extinction_mag=galactic_extinction_mag,
         )
 
     d_l_host = luminosity_distance_from_redshift(z_host)
     delta_z = z_sc - z_host
     v_pec = float(SPEED_OF_LIGHT_KMS * delta_z)
+    residual_mag = 5 * math.log10(d_l_sc / d_l_host)
+    significance = residual_mag / distance_modulus_uncertainty(z_host)
     return AnomalyResult(
         z_host=z_host,
         z_standard_candle=z_sc,
@@ -86,7 +107,10 @@ def compute_anomaly(
         d_l_standard_candle_mpc=d_l_sc,
         anomaly_score=abs(delta_z) / z_host,
         peculiar_velocity_kms=v_pec,
-        is_anomaly=abs(v_pec) > pec_velocity_threshold_kms,
+        is_anomaly=abs(significance) > significance_threshold_sigma,
+        galactic_extinction_mag=galactic_extinction_mag,
+        distance_modulus_residual_mag=residual_mag,
+        significance_sigma=significance,
     )
 
 

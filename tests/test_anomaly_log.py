@@ -56,3 +56,19 @@ def test_appends_without_duplicating_header(tmp_path):
         if line.startswith("run_timestamp_utc")
     )
     assert header_count == 1
+
+
+def test_measurements_share_one_run_timestamp(tmp_path):
+    path = tmp_path / "measurements.csv"
+    anomaly_log.append_measurements([_sample(), _sample()], path=path)
+    with path.open() as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 2
+    assert len({row["run_timestamp_utc"] for row in rows}) == 1
+    assert rows[0]["is_anomaly"] == "True"
+
+
+def test_no_measurements_writes_nothing(tmp_path):
+    path = tmp_path / "measurements.csv"
+    anomaly_log.append_measurements([], path=path)
+    assert not path.exists()
