@@ -33,7 +33,7 @@ Fields used by this project, with their location inside a Fink alert dict:
 | Ia ML probability (SuperNNova) | `snn_snia_vs_nonia` | float in [0, 1] |
 | Ia ML probability (RandomForest) | `rf_snia_vs_nonia` | float in [0, 1] |
 
-The broader topic `fink_sn_candidates_ztf` returns many non-Ia SNe (e.g. SN II); `fink_early_sn_candidates_ztf` is pre-filtered for early Ia candidates and is the production topic.
+The broader topic `fink_sn_candidates_ztf` returns many non-Ia SNe (e.g. SN II); it is the production topic because the pipeline needs SNe past peak. `fink_early_sn_candidates_ztf` holds early Ia candidates, which are rarely past peak.
 
 ---
 
@@ -58,16 +58,21 @@ anomaly_score = abs(z_standard_candle - z_host) / z_host
 ```
 If the SN is moving with significant peculiar velocity relative to the Hubble flow, the two redshifts disagree and the score is large.
 
-### Peculiar Velocity Threshold
-Flag alerts where peculiar velocity deviation > **1000 km/s**:
+### Flagging threshold
+Flag on significance, not on a fixed velocity:
 ```
-v_peculiar = c * (z_standard_candle - z_host)        # km/s
+residual_mag = 5 * log10(d_L_standard_candle / d_L_host)
+sigma_mag    = hypot(0.4, (5 / ln 10) * 300 km/s / (c * z_host))
+flag if abs(residual_mag / sigma_mag) > 3
+v_peculiar   = c * (z_standard_candle - z_host)        # km/s, reported only
 ```
+0.4 mag is the approximate peak scatter of Ia without light-curve standardisation.
 
 ### Caveats
-- The standard-candle assumption fails for Ia subtypes (91T-like, 91bg-like, Iax). The `is_sn_ia` filter in `fink_connection.py` currently accepts these — for production we may want to restrict to normal `'SN Ia'` only.
-- Magnitude must be the peak, not a single-epoch sample. For an MVP we use `candidate.magpsf` directly; a production version should track the light curve via `prv_candidates` and pick the peak.
-- Extinction (Milky Way + host) is ignored in the MVP.
+- Peak magnitude is the brightest r-band detection in the alert history, and needs r-band detections within 7 days on both sides.
+- Milky Way extinction is corrected using the IRSA dust service (`galactic_extinction.py`). Host-galaxy dust is not.
+- A flagged mismatch may be a wrong host match rather than real motion.
+- `mangrove.ang_dist` appears to be the angular diameter distance in Mpc, not the SN-host separation.
 
 ---
 
@@ -75,8 +80,7 @@ v_peculiar = c * (z_standard_candle - z_host)        # km/s
 
 In `fink_connection.py:is_sn_ia()`:
 
-1. If `tns` is set and not in `{'nan', ''}`, accept iff `tns` is in `SN_IA_TNS_CLASSES` (spectroscopic ground truth).
-2. Otherwise fall back to `snn_snia_vs_nonia >= SNN_SNIA_THRESHOLD` (currently 0.5).
+Accept only `tns == 'SN Ia'` (spectroscopically confirmed normal Ia). Peculiar subtypes and unclassified alerts are rejected.
 
 `cdsxmatch` and `finkclass` do **not** carry SN type information and should not be used.
 
@@ -85,7 +89,8 @@ In `fink_connection.py:is_sn_ia()`:
 ## Key Dependencies
 
 ```bash
-pip install fink-client astropy pandas streamlit plotly PyGithub python-dotenv
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
 ---
@@ -97,7 +102,9 @@ Credentials live in `.env` (gitignored). Required keys:
 FINK_USERNAME=charles
 FINK_GROUP_ID=charles_utoronto
 FINK_SERVERS=kafka-ztf.fink-broker.org:24499
-FINK_TOPICS=fink_early_sn_candidates_ztf
+FINK_TOPICS=fink_sn_candidates_ztf
+GITHUB_REPO=Charlie-Neale/Rubin-redshift-anomalie-detector
+GITHUB_TOKEN=<fine-grained token, Issues read/write; live runs only>
 FINK_SURVEY=ztf
 ```
 Note: Fink uses SASL but does not issue passwords for public ZTF topics — `FINK_PASSWORD` is intentionally absent.
@@ -113,7 +120,7 @@ Build in this order — do not skip ahead:
 1. **fink_connection.py** — ✅ done. Connects to Fink stream, filters SN Ia, prints raw alerts.
 2. **physics_engine.py + redshift_resolver.py** — ✅ done. Pure-math standard-candle and Mangrove host-z resolver.
 3. **nightly_runner.py** (+ light_curve.py, github_issues.py, anomaly_log.py) — ✅ done. End-to-end: stream → Ia filter → light-curve peak detection → host-z resolve → anomaly check → GitHub issue + CSV.
-4. **dashboard.py + visualise.py** — ✅ done. Streamlit app reading `anomalies.csv`, 3D Plotly sky map coloured by anomaly score, sidebar filters (date range + min score), demo-data toggle for when the CSV is empty.
+4. **dashboard.py + visualise.py** — ✅ done. Streamlit app reading `measurements.csv`, 3D Plotly sky map coloured by anomaly score, sidebar run picker, anomalies-only toggle, date range and min score filters, demo-data toggle.
 
 ### Running nightly_runner
 
@@ -127,7 +134,8 @@ Build in this order — do not skip ahead:
 
 Exits when the topic drains (≥6 consecutive empty polls = ~60s idle) or after 30 minutes. Output:
 - One GitHub issue per unique anomalous `objectId` on `Charlie-Neale/Rubin-redshift-anomalie-detector` (label `peculiar-velocity-anomaly`). Dedup against currently-open issues.
-- One row per flagged alert appended to `anomalies.csv` (gitignored).
+- One row per flagged alert appended to `anomalies.csv` (gitignored, live runs only).
+- One row per measured SN, flagged or not, appended to `measurements.csv` (gitignored, dry and live runs). The dashboard reads this.
 
 ### Running the dashboard
 
@@ -135,7 +143,7 @@ Exits when the topic drains (≥6 consecutive empty polls = ~60s idle) or after 
 .venv/bin/streamlit run dashboard.py
 ```
 
-Opens in your browser (default `http://localhost:8501`). If `anomalies.csv` is empty, toggle **Use demo data** in the sidebar to see the layout with synthetic data.
+Opens in your browser (default `http://localhost:8501`). If `measurements.csv` is empty, toggle **Use demo data** in the sidebar to see the layout with synthetic data.
 
 ---
 
@@ -155,7 +163,8 @@ When `nightly_runner.py` detects an anomaly, open a GitHub issue with:
 - **3D Plotly scatter plot**: X = RA, Y = Dec, Z = host luminosity distance (Mpc)
 - **Colour**: anomaly score magnitude
 - **Hover info**: objectId, z_host, z_standard_candle, peculiar velocity
-- Streamlit sidebar filters: date range, anomaly score threshold
+- **Marker**: diamond = flagged anomaly, circle = not flagged
+- Streamlit sidebar: run picker, anomalies-only toggle, date range (all runs), anomaly score threshold
 
 ---
 

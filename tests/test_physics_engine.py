@@ -72,3 +72,23 @@ def test_compute_anomaly_velocity_signed():
     neg = compute_anomaly(apparent_mag=18.5, z_host=0.12)
     assert pos.peculiar_velocity_kms > 0
     assert neg.peculiar_velocity_kms < 0
+
+
+def test_ordinary_scatter_is_not_flagged():
+    # Over 1000 km/s, but well within the scatter of unstandardised Ia.
+    result = compute_anomaly(apparent_mag=18.5, z_host=0.065)
+    assert result.peculiar_velocity_kms > 1000
+    assert result.is_anomaly is False
+
+
+def test_extinction_correction_brings_sn_closer():
+    raw = compute_anomaly(apparent_mag=18.5, z_host=0.04)
+    corrected = compute_anomaly(
+        apparent_mag=18.5, z_host=0.04, galactic_extinction_mag=0.5
+    )
+    assert corrected.z_standard_candle < raw.z_standard_candle
+    assert corrected.distance_modulus_residual_mag == pytest.approx(
+        raw.distance_modulus_residual_mag - 0.5
+    )
+    assert raw.is_anomaly is True
+    assert corrected.is_anomaly is False

@@ -9,13 +9,8 @@ from fink_client.consumer import AlertConsumer
 
 load_dotenv()
 
-SN_IA_TNS_CLASSES = {
-    "SN Ia",
-    "SN Ia-91T-like",
-    "SN Ia-91bg-like",
-    "SN Iax[02cx-like]",
-}
-SNN_SNIA_THRESHOLD = 0.5  # snn_snia_vs_nonia probability cutoff when TNS class is missing
+# Only normal Ia: peculiar subtypes (91T, 91bg, Iax) have different peak luminosities.
+SN_IA_TNS_CLASSES = {"SN Ia"}
 
 POLL_TIMEOUT_SECONDS = 10
 MAX_ALERTS = None  # None = run until interrupted
@@ -39,15 +34,8 @@ def build_config() -> dict:
 
 
 def is_sn_ia(alert: dict) -> bool:
-    """Return True if the alert is classified as a Type Ia supernova candidate.
-
-    Prefers TNS spectroscopic class when present (definitive); otherwise falls
-    back to Fink's SuperNNova Ia-vs-non-Ia probability.
-    """
-    tns = alert.get("tns")
-    if tns and tns not in {"nan", ""}:
-        return tns in SN_IA_TNS_CLASSES
-    return (alert.get("snn_snia_vs_nonia") or 0.0) >= SNN_SNIA_THRESHOLD
+    """Return True if TNS spectroscopically classifies the alert as a normal SN Ia."""
+    return alert.get("tns") in SN_IA_TNS_CLASSES
 
 
 def stream_alerts() -> None:

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 BAND_FOR_PEAK = 2  # ZTF fid: 1=g, 2=r, 3=i. r is the Ia workhorse.
 MIN_BAND_DETECTIONS = 3
 PAST_PEAK_HYSTERESIS_MAG = 0.1
+MAX_PEAK_GAP_DAYS = 7.0  # r-band must be sampled this close on both sides of the peak
 
 
 @dataclass
@@ -35,21 +36,28 @@ def extract_peak_for_anomaly(alert: dict) -> PeakInfo | None:
     samples = [current] + list(history)
     band_samples = [
         s for s in samples
-        if s.get("fid") == BAND_FOR_PEAK and s.get("magpsf") is not None
+        if s.get("fid") == BAND_FOR_PEAK
+        and s.get("magpsf") is not None
+        and s.get("jd") is not None
     ]
     if len(band_samples) < MIN_BAND_DETECTIONS:
         return None
 
     peak = min(band_samples, key=lambda s: s["magpsf"])
 
-    current_magpsf = current.get("magpsf")
-    current_jd = current.get("jd")
-    if current_magpsf is None or current_jd is None:
+    # The alert itself may be in another band, so judge fading from the most
+    # recent detection in the peak band; magnitudes don't compare across filters.
+    latest = max(band_samples, key=lambda s: s["jd"])
+    if latest["magpsf"] < peak["magpsf"] + PAST_PEAK_HYSTERESIS_MAG:
         return None
 
-    if current_magpsf < peak["magpsf"] + PAST_PEAK_HYSTERESIS_MAG:
+    # Without nearby detections on both sides, the true peak may have been missed
+    # (or fallen outside the alert's ~30-day history) and the SN looks too faint.
+    gaps_before = [peak["jd"] - s["jd"] for s in band_samples if s["jd"] < peak["jd"]]
+    gaps_after = [s["jd"] - peak["jd"] for s in band_samples if s["jd"] > peak["jd"]]
+    if not gaps_before or min(gaps_before) > MAX_PEAK_GAP_DAYS:
         return None
-    if current_jd <= peak["jd"]:
+    if not gaps_after or min(gaps_after) > MAX_PEAK_GAP_DAYS:
         return None
 
     return PeakInfo(

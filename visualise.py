@@ -11,20 +11,21 @@ from pathlib import Path
 import pandas as pd
 import plotly.graph_objects as go
 
-from anomaly_log import COLUMNS, LOG_PATH
+from anomaly_log import MEASUREMENT_COLUMNS, MEASUREMENTS_PATH
 
 _NUMERIC_COLUMNS = [
     "ra", "dec", "peak_jd", "peak_magpsf", "fid",
     "z_host", "z_standard_candle",
     "d_l_host_mpc", "d_l_standard_candle_mpc",
     "anomaly_score", "peculiar_velocity_kms",
+    "galactic_extinction_mag", "distance_modulus_residual_mag", "significance_sigma",
 ]
 
 
-def load_anomalies(path: Path = LOG_PATH) -> pd.DataFrame:
-    """Load anomalies.csv. Return an empty DataFrame with the right schema if missing."""
+def load_measurements(path: Path = MEASUREMENTS_PATH) -> pd.DataFrame:
+    """Load measurements.csv. Return an empty DataFrame with the right schema if missing."""
     if not path.exists() or path.stat().st_size == 0:
-        return pd.DataFrame(columns=COLUMNS)
+        return pd.DataFrame(columns=MEASUREMENT_COLUMNS)
     df = pd.read_csv(path)
     for col in _NUMERIC_COLUMNS:
         if col in df.columns:
@@ -36,11 +37,17 @@ def load_anomalies(path: Path = LOG_PATH) -> pd.DataFrame:
     return df
 
 
-def filter_anomalies(
+def latest_per_object(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep each supernova's row from its most recent run."""
+    return df.sort_values("run_timestamp_utc").drop_duplicates("objectId", keep="last")
+
+
+def filter_measurements(
     df: pd.DataFrame,
     min_score: float | None = None,
     start_date=None,
     end_date=None,
+    anomalies_only: bool = False,
 ) -> pd.DataFrame:
     if df.empty:
         return df
@@ -51,20 +58,29 @@ def filter_anomalies(
         mask &= df["run_timestamp_utc"] >= pd.Timestamp(start_date, tz="UTC")
     if end_date is not None:
         mask &= df["run_timestamp_utc"] <= pd.Timestamp(end_date, tz="UTC") + pd.Timedelta(days=1)
+    if anomalies_only:
+        mask &= df["is_anomaly"].astype(bool)
     return df[mask]
 
 
+_RA_AXIS = dict(title="RA (deg)", range=[0, 360])
+_DEC_AXIS = dict(title="Dec (deg)", range=[-90, 90])
+
+
 def build_3d_scatter(df: pd.DataFrame) -> go.Figure:
-    """3D scatter: RA × Dec × host luminosity distance, coloured by anomaly score."""
+    """3D scatter: RA × Dec × host luminosity distance, coloured by anomaly score.
+
+    Flagged anomalies are diamonds, everything else circles.
+    """
     if df.empty:
         fig = go.Figure()
         fig.update_layout(
             scene=dict(
-                xaxis_title="RA (deg)",
-                yaxis_title="Dec (deg)",
+                xaxis=_RA_AXIS,
+                yaxis=_DEC_AXIS,
                 zaxis_title="d_L host (Mpc)",
             ),
-            title="No anomalies to display",
+            title="Nothing to display",
             height=600,
         )
         return fig
@@ -76,6 +92,7 @@ def build_3d_scatter(df: pd.DataFrame) -> go.Figure:
             f"z_sc = {r['z_standard_candle']:.4f}<br>"
             f"v_pec = {r['peculiar_velocity_kms']:+.0f} km/s<br>"
             f"score = {r['anomaly_score']:.3f}<br>"
+            f"significance = {r['significance_sigma']:+.1f} sigma<br>"
             f"TNS = {r.get('tns', '') or 'unclassified'}"
         ),
         axis=1,
@@ -88,6 +105,7 @@ def build_3d_scatter(df: pd.DataFrame) -> go.Figure:
             mode="markers",
             marker=dict(
                 size=6,
+                symbol=["diamond" if flagged else "circle" for flagged in df["is_anomaly"]],
                 color=df["anomaly_score"],
                 colorscale="Viridis",
                 showscale=True,
@@ -99,8 +117,8 @@ def build_3d_scatter(df: pd.DataFrame) -> go.Figure:
     )
     fig.update_layout(
         scene=dict(
-            xaxis_title="RA (deg)",
-            yaxis_title="Dec (deg)",
+            xaxis=_RA_AXIS,
+            yaxis=_DEC_AXIS,
             zaxis_title="d_L host (Mpc)",
         ),
         height=600,
@@ -110,10 +128,11 @@ def build_3d_scatter(df: pd.DataFrame) -> go.Figure:
 
 
 def generate_demo_data(n: int = 12, seed: int = 42) -> pd.DataFrame:
-    """Synthetic anomalies for visualising the dashboard when anomalies.csv is empty."""
+    """Synthetic measurements for visualising the dashboard without real data."""
     import numpy as np
 
     rng = np.random.default_rng(seed)
+    significance = rng.uniform(-1, 7, n)
     return pd.DataFrame({
         "run_timestamp_utc": (
             pd.to_datetime("2026-05-14T12:00:00Z")
@@ -131,5 +150,9 @@ def generate_demo_data(n: int = 12, seed: int = 42) -> pd.DataFrame:
         "d_l_standard_candle_mpc": rng.uniform(80, 400, n),
         "anomaly_score": rng.uniform(0.1, 1.5, n),
         "peculiar_velocity_kms": rng.uniform(-15000, 15000, n),
-        "tns": rng.choice(["SN Ia", "SN Ia-91T-like", ""], n),
+        "tns": ["SN Ia"] * n,
+        "galactic_extinction_mag": rng.uniform(0.02, 0.4, n),
+        "distance_modulus_residual_mag": rng.uniform(1.3, 3.0, n),
+        "significance_sigma": significance,
+        "is_anomaly": np.abs(significance) > 3,
     })

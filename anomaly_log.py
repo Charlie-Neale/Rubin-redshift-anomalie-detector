@@ -1,4 +1,8 @@
-"""Append anomaly rows to a local CSV that the Phase 4 dashboard reads."""
+"""Append rows to local CSVs.
+
+anomalies.csv records flagged anomalies from live runs. measurements.csv records
+every supernova measured in any run, flagged or not; the dashboard reads it.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ from light_curve import PeakInfo
 from physics_engine import AnomalyResult
 
 LOG_PATH = Path("anomalies.csv")
+MEASUREMENTS_PATH = Path("measurements.csv")
 COLUMNS = [
     "run_timestamp_utc",
     "objectId",
@@ -25,18 +30,19 @@ COLUMNS = [
     "anomaly_score",
     "peculiar_velocity_kms",
     "tns",
+    "galactic_extinction_mag",
+    "distance_modulus_residual_mag",
+    "significance_sigma",
 ]
+MEASUREMENT_COLUMNS = COLUMNS + ["is_anomaly"]
 
 
-def append(
-    alert: dict,
-    result: AnomalyResult,
-    peak: PeakInfo,
-    log_path: Path = LOG_PATH,
-) -> None:
+def _build_row(
+    alert: dict, result: AnomalyResult, peak: PeakInfo, timestamp: str
+) -> dict:
     candidate = alert.get("candidate") or {}
-    row = {
-        "run_timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    return {
+        "run_timestamp_utc": timestamp,
         "objectId": alert.get("objectId"),
         "ra": candidate.get("ra"),
         "dec": candidate.get("dec"),
@@ -50,10 +56,44 @@ def append(
         "anomaly_score": result.anomaly_score,
         "peculiar_velocity_kms": result.peculiar_velocity_kms,
         "tns": alert.get("tns"),
+        "galactic_extinction_mag": result.galactic_extinction_mag,
+        "distance_modulus_residual_mag": result.distance_modulus_residual_mag,
+        "significance_sigma": result.significance_sigma,
     }
-    write_header = not log_path.exists() or log_path.stat().st_size == 0
-    with log_path.open("a", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=COLUMNS)
+
+
+def _append_rows(path: Path, columns: list[str], rows: list[dict]) -> None:
+    write_header = not path.exists() or path.stat().st_size == 0
+    with path.open("a", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=columns)
         if write_header:
             writer.writeheader()
-        writer.writerow(row)
+        writer.writerows(rows)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def append(
+    alert: dict,
+    result: AnomalyResult,
+    peak: PeakInfo,
+    log_path: Path = LOG_PATH,
+) -> None:
+    _append_rows(log_path, COLUMNS, [_build_row(alert, result, peak, _now())])
+
+
+def append_measurements(
+    measurements: list[tuple[dict, AnomalyResult, PeakInfo]],
+    path: Path = MEASUREMENTS_PATH,
+) -> None:
+    """Write one run's measurements, all sharing a single run timestamp."""
+    if not measurements:
+        return
+    timestamp = _now()
+    rows = [
+        {**_build_row(alert, result, peak, timestamp), "is_anomaly": result.is_anomaly}
+        for alert, result, peak in measurements
+    ]
+    _append_rows(path, MEASUREMENT_COLUMNS, rows)

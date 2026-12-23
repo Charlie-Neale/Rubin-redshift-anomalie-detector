@@ -83,8 +83,13 @@ def _format_body(object_id, ra, dec, tns, result, peak) -> str:
 | z_standard_candle (Ia, M=−19.3) | `{result.z_standard_candle:.4f}` |
 | d_L host (Mpc) | `{result.d_l_host_mpc:.1f}` |
 | d_L standard candle (Mpc) | `{result.d_l_standard_candle_mpc:.1f}` |
+| Milky Way extinction A_r (mag) | `{result.galactic_extinction_mag:.3f}` |
+| distance modulus residual (mag) | `{result.distance_modulus_residual_mag:+.2f}` |
+| **significance** | **`{result.significance_sigma:+.1f}` sigma** |
 | anomaly score | `{result.anomaly_score:.3f}` |
-| **peculiar velocity** | **`{result.peculiar_velocity_kms:+.0f}` km/s** |
+| implied peculiar velocity | `{result.peculiar_velocity_kms:+.0f}` km/s |
+
+A large mismatch can also come from a wrong host match or dust in the host galaxy.
 
 ### Links
 - [Aladin Lite sky map]({aladin})
