@@ -73,8 +73,7 @@ def main(dry_run: bool = False) -> int:
     if dry_run:
         print("[DRY-RUN] No GitHub issues will be opened. Measurements are still saved for the dashboard.", file=sys.stderr)
         seen_object_ids = set()
-        # Polling commits offsets, so use a separate group to leave the live
-        # run's alerts unread, and rewind so that dry runs are repeatable.
+        # Consumers in one group split the alerts, so stay out of the live group.
         config["group.id"] += "_dryrun"
     else:
         gh_token = os.getenv("GITHUB_TOKEN")
@@ -87,9 +86,9 @@ def main(dry_run: bool = False) -> int:
             )
             return 1
         client = GitHubIssueClient(gh_token, gh_repo)
-        seen_object_ids = client.open_anomaly_object_ids()
+        seen_object_ids = client.reported_object_ids()
         print(
-            f"Loaded {len(seen_object_ids)} existing open anomaly issues for dedup.",
+            f"Loaded {len(seen_object_ids)} existing anomaly issues for dedup.",
             file=sys.stderr,
         )
 
@@ -97,7 +96,9 @@ def main(dry_run: bool = False) -> int:
         topics,
         config,
         survey=survey,
-        on_assign=_rewind_to_beginning if dry_run else None,
+        # Re-read every alert the broker still has, so that a run that failed
+        # partway is made up for by the next one.
+        on_assign=_rewind_to_beginning,
     )
     print(f"Subscribed to topics: {topics} (survey={survey})", file=sys.stderr)
 
@@ -208,6 +209,9 @@ def main(dry_run: bool = False) -> int:
         f"anomalies flagged: {stats['anomalies_flagged']}",
         file=sys.stderr,
     )
+    if stats["dust_lookup_failed"]:
+        print("Some supernovae were skipped because dust lookups failed.", file=sys.stderr)
+        return 1
     return 0
 
 

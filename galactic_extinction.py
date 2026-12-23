@@ -13,10 +13,21 @@ import xml.etree.ElementTree as ElementTree
 from functools import lru_cache
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 IRSA_DUST_URL = "https://irsa.ipac.caltech.edu/cgi-bin/DUST/nph-dust"
 R_BAND_EXTINCTION_PER_REDDENING = 2.285  # A_r / E(B-V)_SFD for R_V = 3.1
-REQUEST_TIMEOUT_SECONDS = 20
+REQUEST_TIMEOUT_SECONDS = (10, 20)  # (connect, read)
+
+# The service is occasionally unreachable for a short while.
+_session = requests.Session()
+_session.mount(
+    "https://",
+    HTTPAdapter(
+        max_retries=Retry(total=3, backoff_factor=2, status_forcelist=(429, 500, 502, 503, 504))
+    ),
+)
 
 
 class ExtinctionLookupError(Exception):
@@ -38,7 +49,7 @@ def parse_reddening(xml_text: str | bytes) -> float:
 def r_band_extinction(ra_deg: float, dec_deg: float) -> float:
     """Return A_r in magnitudes. Raises ExtinctionLookupError on failure."""
     try:
-        response = requests.get(
+        response = _session.get(
             IRSA_DUST_URL,
             params={"locstr": f"{ra_deg:.4f} {dec_deg:+.4f} equ j2000"},
             timeout=REQUEST_TIMEOUT_SECONDS,

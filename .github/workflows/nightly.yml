@@ -59,8 +59,7 @@ jobs:
           GITHUB_REPO: ${{ github.repository }}
         run: python nightly_runner.py
 
-      # Runs even if the live run failed partway: alerts already read from the
-      # stream won't be delivered again, so keep whatever was measured.
+      # Runs even if the live run failed partway, to keep whatever was measured.
       - name: Push measurements
         if: ${{ !cancelled() && env.DRY_RUN == 'false' }}
         run: |

@@ -133,13 +133,13 @@ Build in this order — do not skip ahead:
 ```
 
 Exits when the topic drains (≥6 consecutive empty polls = ~60s idle) or after 30 minutes. Output:
-- One GitHub issue per unique anomalous `objectId` on `Charlie-Neale/Rubin-redshift-anomalie-detector` (label `peculiar-velocity-anomaly`). Dedup against currently-open issues.
+- One GitHub issue per unique anomalous `objectId` on `Charlie-Neale/Rubin-redshift-anomalie-detector` (label `peculiar-velocity-anomaly`). Dedup against existing issues, open or closed.
 - One row per flagged alert appended to `anomalies.csv` (gitignored, live runs only).
 - One row per measured SN, flagged or not, appended to `measurements.csv` (live runs, tracked in git) or `dry_run_measurements.csv` (dry runs, gitignored). The dashboard reads both.
 
 ### Nightly automation
 
-`.github/workflows/nightly.yml` runs the live pipeline on GitHub Actions at 14:00 UTC and pushes new rows in `measurements.csv` to `main`. It uses the job's built-in token, so no secrets are needed. Pull requests that touch the code get a dry run instead. Don't do live runs locally: they share the nightly job's Kafka consumer group and would use up its alerts.
+`.github/workflows/nightly.yml` runs the live pipeline on GitHub Actions at 14:00 UTC and pushes new rows in `measurements.csv` to `main`. It uses the job's built-in token, so no secrets are needed. Pull requests that touch the code get a dry run instead. Every run re-reads all alerts the broker still has, so each run in `measurements.csv` is a snapshot of recent supernovae and a failed night is made up for by the next run. A run fails if any dust lookup fails after retries. Avoid live runs locally: they edit the tracked CSV, and one overlapping the nightly job would split its alerts.
 
 ### Running the dashboard
 

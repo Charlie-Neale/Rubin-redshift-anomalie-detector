@@ -34,7 +34,7 @@ class FakeIssueClient:
     def __init__(self, token, repo):
         pass
 
-    def open_anomaly_object_ids(self):
+    def reported_object_ids(self):
         return set()
 
 
@@ -57,7 +57,7 @@ def test_dry_run_does_not_share_live_consumer_group(monkeypatch, tmp_path, dry_r
 
     consumer = FakeConsumer.created[0]
     assert consumer.group_id == group
-    assert (consumer.on_assign is not None) == dry_run
+    assert consumer.on_assign is nightly_runner._rewind_to_beginning
     assert consumer.closed
 
 
@@ -100,3 +100,21 @@ def test_unreachable_broker_fails_instead_of_looking_quiet(monkeypatch, tmp_path
     with pytest.raises(KafkaException):
         nightly_runner.main(dry_run=True)
     assert FakeConsumer.created[0].closed
+
+
+def test_failed_dust_lookup_fails_the_run(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    for name in ("FINK_USERNAME", "FINK_SERVERS", "FINK_GROUP_ID"):
+        monkeypatch.setenv(name, "x")
+    alerts = [ALERT_HOST_PAST_PEAK]
+
+    class OneAlertConsumer(FakeConsumer):
+        def poll(self, timeout):
+            return ("topic", alerts.pop(), "") if alerts else (None, None, None)
+
+    def fail(ra, dec):
+        raise nightly_runner.ExtinctionLookupError("down")
+
+    monkeypatch.setattr(nightly_runner, "AlertConsumer", OneAlertConsumer)
+    monkeypatch.setattr(nightly_runner, "r_band_extinction", fail)
+    assert nightly_runner.main(dry_run=True) == 1
