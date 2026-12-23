@@ -10,6 +10,7 @@ from visualise import (
     filter_measurements,
     generate_demo_data,
     latest_per_object,
+    load_all_measurements,
     load_measurements,
 )
 
@@ -84,3 +85,12 @@ def test_latest_per_object_keeps_newest_run():
     result = latest_per_object(df)
     assert len(result) == 1
     assert result["run_timestamp_utc"].iloc[0] == df["run_timestamp_utc"].max()
+
+
+def test_load_all_measurements_combines_live_and_dry_runs(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    assert load_all_measurements().empty
+    generate_demo_data(n=3).to_csv("measurements.csv", index=False)
+    assert len(load_all_measurements()) == 3
+    generate_demo_data(n=2).to_csv("dry_run_measurements.csv", index=False)
+    assert len(load_all_measurements()) == 5

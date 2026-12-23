@@ -1,0 +1,74 @@
+name: Nightly run
+
+on:
+  schedule:
+    - cron: "0 14 * * *" # after the ZTF night ends
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Dry run (no GitHub issues, nothing pushed)
+        type: boolean
+        default: false
+  pull_request: # always a dry run
+    paths:
+      - .github/workflows/nightly.yml
+      - "*.py"
+      - requirements.txt
+
+permissions:
+  contents: write
+  issues: write
+
+# Two live runs at once would split the alerts between them.
+concurrency:
+  group: nightly-${{ github.event_name == 'pull_request' && github.ref || 'live' }}
+
+env:
+  FINK_USERNAME: charles
+  FINK_GROUP_ID: charles_utoronto
+  FINK_SERVERS: kafka-ztf.fink-broker.org:24499
+  FINK_TOPICS: fink_sn_candidates_ztf
+  FINK_SURVEY: ztf
+  DRY_RUN: ${{ github.event_name == 'pull_request' || inputs.dry_run == true }}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - run: python -m pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Dry run
+        if: env.DRY_RUN == 'true'
+        run: python nightly_runner.py --dry-run
+
+      - name: Live run
+        if: env.DRY_RUN == 'false'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: python nightly_runner.py
+
+      # Runs even if the live run failed partway: alerts already read from the
+      # stream won't be delivered again, so keep whatever was measured.
+      - name: Push measurements
+        if: ${{ !cancelled() && env.DRY_RUN == 'false' }}
+        run: |
+          if [ ! -f measurements.csv ]; then echo "No measurements yet."; exit 0; fi
+          git add measurements.csv
+          if git diff --cached --quiet; then echo "Nothing new tonight."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Add measurements for $(date -u +%F)"
+          git pull --rebase
+          git push
